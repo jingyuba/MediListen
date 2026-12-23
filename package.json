@@ -1,0 +1,25 @@
+{
+  "name": "medilisten",
+  "version": "1.0.0",
+  "description": "Cross-platform clinical consultation listener that transcribes & translates Doctor-Patient conversations (Mandarin, Taiwanese Hokkien, English) into English transcripts and SOAP notes, with one-click EMR insertion.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "medical",
+    "emr",
+    "soap-note",
+    "clinical-scribe",
+    "speech-to-text",
+    "taiwanese",
+    "mandarin"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MediListen — 臨床看診語音轉英文 SOAP 病歷助手</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">🩺</div>
+      <div>
+        <h1>MediListen</h1>
+        <div class="brand-sub">中／台／英看診對話 → 英文逐字稿與 SOAP 病歷 → 一鍵寫入看診系統</div>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <span id="privacyBadge" class="pill-badge">檢查中...</span>
+
+      <select id="quickModeSelect" title="快速切換語音與 AI 模式">
+        <option value="gemini">☁️ Gemini 雲端（推薦：中/台/英）</option>
+        <option value="openai">☁️ OpenAI 雲端（Whisper + GPT）</option>
+        <option value="local">🔒 本機離線（Whisper + Ollama）</option>
+        <option value="demo">🧪 範例測試模式（免金鑰）</option>
+      </select>
+
+      <select id="specialtySelect" title="科別病歷模板">
+        <option value="general">一般內科 / 家醫科</option>
+        <option value="pediatrics">小兒科</option>
+        <option value="emergency">急診</option>
+        <option value="surgery">外科 / 骨科</option>
+        <option value="psychiatry">身心科</option>
+      </select>
+
+      <button id="historyBtn" class="btn">📋 歷史紀錄</button>
+      <button id="settingsBtn" class="btn">⚙️ 設定</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Recorder Control Card -->
+    <section class="recorder-card">
+      <div class="recorder-top">
+        <div class="recorder-actions">
+          <button id="recordBtn" class="btn btn-primary btn-lg">
+            🎙️ 開始監聽看診
+          </button>
+          <button id="pauseBtn" class="btn btn-lg" disabled>⏸️ 暫停</button>
+          <button id="stopBtn" class="btn btn-accent btn-lg" disabled>
+            ⏹️ 結束並產生英文病歷
+          </button>
+          <button id="cancelRecBtn" class="btn btn-ghost btn-sm" style="display:none;">取消錄音</button>
+          <span id="timerDisplay" class="timer">00:00</span>
+        </div>
+
+        <div class="waveform-wrap" title="即時麥克風音量波形">
+          <canvas id="waveformCanvas" width="320" height="40"></canvas>
+        </div>
+
+        <div class="recorder-actions">
+          <label class="btn btn-sm" title="上傳既有的看診錄音檔 (.wav / .mp3 / .m4a / .webm)">
+            📁 上傳音檔
+            <input id="audioUploadInput" type="file" accept="audio/*" hidden />
+          </label>
+          <button id="runDemoBtn" class="btn btn-sm" title="立即載入一筆中/台語看診範例，測試英文 SOAP 與自動寫入看診系統">
+            🧪 試跑範例
+          </button>
+          <button id="newPatientBtn" class="btn btn-sm" title="清空目前畫面準備下一位病患">
+            ✨ 下一位病患
+          </button>
+        </div>
+      </div>
+
+      <div class="recorder-meta">
+        <input id="patientLabelInput" type="text" placeholder="病患代號 / 診號 (選填，勿填身分證)" />
+        <input id="extraContextInput" type="text" placeholder="補充資訊給 AI（選填，例如護理站生命徵象：BP 138/84, HR 78, T 37.2°C, BW 65kg）" />
+        <div style="display:flex; align-items:center; gap:8px;">
+          <select id="micSelect" title="選擇診間麥克風" style="max-width:220px;">
+            <option value="">預設麥克風</option>
+          </select>
+          <label style="font-size:12.5px; color:var(--text-muted); display:flex; align-items:center; gap:4px; white-space:nowrap;">
+            <input id="liveCaptionToggle" type="checkbox" checked /> 即時字幕預覽
+          </label>
+        </div>
+      </div>
+
+      <div id="liveCaptionBar" class="live-caption-bar">
+        <strong>即時草稿預覽（僅供錄音參考，結束後由高準確度模型產出完整英文病歷）：</strong>
+        <span id="liveCaptionText"></span>
+      </div>
+
+      <div id="statusBanner" class="banner"></div>
+    </section>
+
+    <!-- Main Split View -->
+    <section class="workspace">
+      <!-- Left: English Diarized Transcript -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">💬 英文對話逐字稿（Doctor / Patient）</div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span id="detectedLangsBadge" class="hint"></span>
+            <button id="copyTranscriptBtn" class="btn btn-sm" disabled>📋 複製逐字稿</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="transcriptList" class="transcript-list">
+            <div class="empty-state">
+              <strong>尚未開始看診錄音</strong>
+              按下上方「🎙️ 開始監聽看診」即可同步錄製醫病對話（支援國語、台語與英文醫學名詞混合）。<br />
+              也可以按「🧪 試跑範例」立即體驗英文 SOAP 病歷與一鍵寫入看診系統。
+            </div>
+          </div>
+
+          <details class="manual-transcript-box">
+            <summary>✏️ 手動貼上對話文字 / 重新產生英文 SOAP</summary>
+            <textarea id="rawTranscriptInput" rows="4" placeholder="可貼上中文／台語／英文原始對話紀錄，點擊下方按鈕轉譯為英文對話與 SOAP 病歷..."></textarea>
+            <div style="display:flex; justify-content:flex-end;">
+              <button id="regenerateBtn" class="btn btn-sm btn-primary">🔄 產生 / 重新整理英文 SOAP</button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- Right: Editable English SOAP Note & EMR Insertion -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">📝 英文 SOAP 病歷（可編輯後寫入看診系統）</div>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span id="providerUsedBadge" class="hint"></span>
+            <button id="saveEditsBtn" class="btn btn-sm" disabled>💾 儲存修改</button>
+            <button id="exportTxtBtn" class="btn btn-sm" disabled>⬇️ 匯出 .txt</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <!-- Chief Complaint & ICD-10 -->
+          <div id="ccRow" class="chief-complaint-row" style="display:none;">
+            <div>
+              <div style="font-size:11.5px; color:var(--text-muted); font-weight:600;">CHIEF COMPLAINT</div>
+              <div id="ccText" class="cc-text"></div>
+            </div>
+            <div id="icdChips" class="icd-chips" title="點擊可複製 ICD-10 代碼（僅供參考，請醫師確認）"></div>
+          </div>
+
+          <!-- Primary EMR Write Toolbar -->
+          <div class="emr-toolbar">
+            <div class="emr-toolbar-group">
+              <select id="emrFormatSelect" title="寫入看診系統的格式">
+                <option value="standard">標準格式 (Subjective / Objective / Assessment / Plan)</option>
+                <option value="bracketed">方括號 ([S] [O] [A] [P])</option>
+                <option value="compact">精簡格式 (S: / O: / A: / P:)</option>
+              </select>
+            </div>
+            <div class="emr-toolbar-group">
+              <button id="copySoapBtn" class="btn btn-sm" disabled>📋 複製完整 SOAP</button>
+              <button id="insertSoapBtn" class="btn btn-sm btn-primary" disabled title="倒數後自動貼上（或模擬輸入）到看診系統游標處">
+                ⚡ 自動寫入看診系統
+              </button>
+              <button id="tabFillSoapBtn" class="btn btn-sm btn-accent" disabled title="適用於看診系統有 S、O、A、P 四個分開欄位：將游標點在 S 框後，自動依序 S → Tab → O → Tab → A → Tab → P 填入">
+                🗂️ 分欄填入 (S→Tab→O→A→P)
+              </button>
+            </div>
+          </div>
+
+          <!-- Editable SOAP Sections -->
+          <div class="soap-grid">
+            <div class="soap-section">
+              <div class="soap-section-header">
+                <span class="soap-label"><span class="soap-letter">S</span> Subjective (主訴與病史)</span>
+                <div style="display:flex; gap:5px;">
+                  <button class="btn btn-sm section-copy-btn" data-field="subjective">複製 S</button>
+                  <button class="btn btn-sm section-insert-btn" data-field="subjective">⚡ 寫入 S</button>
+                </div>
+              </div>
+              <textarea id="soapSubjective" class="soap-textarea" placeholder="Chief complaint, HPI, pertinent positives/negatives, PMH, medications, allergies..."></textarea>
+            </div>
+
+            <div class="soap-section">
+              <div class="soap-section-header">
+                <span class="soap-label"><span class="soap-letter">O</span> Objective (客觀檢查與生命徵象)</span>
+                <div style="display:flex; gap:5px;">
+                  <button class="btn btn-sm section-copy-btn" data-field="objective">複製 O</button>
+                  <button class="btn btn-sm section-insert-btn" data-field="objective">⚡ 寫入 O</button>
+                </div>
+              </div>
+              <textarea id="soapObjective" class="soap-textarea" placeholder="Vital signs, physical exam findings, lab/imaging results explicitly mentioned..."></textarea>
+            </div>
+
+            <div class="soap-section">
+              <div class="soap-section-header">
+                <span class="soap-label"><span class="soap-letter">A</span> Assessment (臨床評估與診斷)</span>
+                <div style="display:flex; gap:5px;">
+                  <button class="btn btn-sm section-copy-btn" data-field="assessment">複製 A</button>
+                  <button class="btn btn-sm section-insert-btn" data-field="assessment">⚡ 寫入 A</button>
+                </div>
+              </div>
+              <textarea id="soapAssessment" class="soap-textarea" placeholder="Working diagnosis, differential diagnoses..."></textarea>
+            </div>
+
+            <div class="soap-section">
+              <div class="soap-section-header">
+                <span class="soap-label"><span class="soap-letter">P</span> Plan (治療計畫、處方與衛教)</span>
+                <div style="display:flex; gap:5px;">
+                  <button class="btn btn-sm section-copy-btn" data-field="plan">複製 P</button>
+                  <button class="btn btn-sm section-insert-btn" data-field="plan">⚡ 寫入 P</button>
+                </div>
+              </div>
+              <textarea id="soapPlan" class="soap-textarea" placeholder="Medications, diagnostic workup, patient education, follow-up, return precautions..."></textarea>
+            </div>
+          </div>
+
+          <div id="emrPermissionHint" class="hint"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Countdown Overlay for EMR Auto-Insert -->
+  <div id="countdownOverlay" class="countdown-overlay">
+    <div class="countdown-card">
+      <div style="font-size:15px; font-weight:700; color:var(--text);" id="countdownTitle">準備寫入看診系統</div>
+      <div class="countdown-number" id="countdownNumber">3</div>
+      <p style="margin:6px 0 0; color:var(--text-muted); font-size:14px;" id="countdownHint">
+        請立即切換至看診系統視窗，並將滑鼠游標點在病歷輸入框內！
+      </p>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>⚙️ MediListen 系統與 AI 模式設定</h2>
+        <button id="closeSettingsBtn" class="btn btn-ghost btn-sm">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-section">
+          <h3>1. 語音辨識與翻譯引擎模式</h3>
+          <div class="form-row">
+            <label for="setMode">預設模式</label>
+            <select id="setMode">
+              <option value="gemini">☁️ Google Gemini API（推薦：直接聽懂國語＋台語＋英文醫學詞）</option>
+              <option value="openai">☁️ OpenAI / 相容雲端 API（Whisper + GPT）</option>
+              <option value="local">🔒 本機離線模式（Local Whisper + Ollama，病患資料完全不外傳）</option>
+              <option value="demo">🧪 範例測試模式</option>
+            </select>
+          </div>
+          <div class="hint">
+            提醒：使用雲端 API 時，請勿在對話外額外輸入病患姓名或身分證字號；如醫院規定全程不可連外網，請選用「本機離線模式」。
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>2. Google Gemini 雲端設定</h3>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setGeminiKey">Gemini API Key <span id="geminiKeyStatus" class="hint"></span></label>
+              <input id="setGeminiKey" type="password" placeholder="AIza..." autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <label for="setGeminiModel">Gemini 模型</label>
+              <input id="setGeminiModel" type="text" placeholder="gemini-2.5-flash" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>3. OpenAI / 相容雲端 API 設定</h3>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setOpenaiKey">OpenAI API Key <span id="openaiKeyStatus" class="hint"></span></label>
+              <input id="setOpenaiKey" type="password" placeholder="sk-..." autocomplete="off" />
+            </div>
+            <div class="form-row">
+              <label for="setOpenaiBaseUrl">API Base URL</label>
+              <input id="setOpenaiBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setOpenaiSttModel">語音辨識模型 (STT)</label>
+              <input id="setOpenaiSttModel" type="text" placeholder="whisper-1" />
+            </div>
+            <div class="form-row">
+              <label for="setOpenaiLlmModel">病歷整理模型 (LLM)</label>
+              <input id="setOpenaiLlmModel" type="text" placeholder="gpt-4o-mini" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>4. 本機離線模式設定（100% 隱私、免網路）</h3>
+          <div id="localHealthStatus" class="hint">檢查本機服務連線狀態中...</div>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setLocalWhisperBackend">本機 Whisper 執行方式</label>
+              <select id="setLocalWhisperBackend">
+                <option value="http">HTTP 伺服器 (whisper.cpp / faster-whisper-server)</option>
+                <option value="python">內建 Python 腳本 (scripts/local_whisper.py)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="setLocalWhisperModel">Whisper 模型名稱</label>
+              <input id="setLocalWhisperModel" type="text" placeholder="large-v3" />
+            </div>
+          </div>
+          <div class="form-row">
+            <label for="setLocalWhisperUrl">本機 Whisper HTTP 位址</label>
+            <input id="setLocalWhisperUrl" type="text" placeholder="http://127.0.0.1:8080/inference" />
+          </div>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setLocalLlmFormat">本機 LLM 伺服器格式</label>
+              <select id="setLocalLlmFormat">
+                <option value="ollama">Ollama (預設 http://127.0.0.1:11434)</option>
+                <option value="openai">OpenAI 相容 (LM Studio / vLLM)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="setLocalLlmModel">本機 LLM 模型（建議 qwen2.5:7b / gemma2 / llama3.1）</label>
+              <input id="setLocalLlmModel" type="text" placeholder="qwen2.5:7b" list="ollamaModelList" />
+              <datalist id="ollamaModelList"></datalist>
+            </div>
+          </div>
+          <div class="form-row">
+            <label for="setLocalLlmUrl">本機 LLM 位址</label>
+            <input id="setLocalLlmUrl" type="text" placeholder="http://127.0.0.1:11434" />
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>5. 看診系統 (EMR) 自動寫入設定</h3>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setEmrMethod">寫入方式</label>
+              <select id="setEmrMethod">
+                <option value="paste">自動貼上（Cmd+V / Ctrl+V，最快最穩定）</option>
+                <option value="type">模擬鍵盤逐字輸入（適用禁止貼上的舊型看診系統）</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label for="setEmrDelay">切換視窗倒數秒數</label>
+              <input id="setEmrDelay" type="number" min="1" max="10" value="3" />
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="form-row">
+              <label for="setEmrTabDelay">分欄填入 Tab 間隔（毫秒）</label>
+              <input id="setEmrTabDelay" type="number" min="80" max="1500" step="50" value="250" />
+            </div>
+            <div class="form-row">
+              <label style="margin-top:20px; display:flex; align-items:center; gap:6px;">
+                <input id="setKeepHistory" type="checkbox" checked /> 本機保留看診紀錄（關閉則不寫入硬碟）
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <h3>6. 診間專用詞彙與醫師個人寫作習慣</h3>
+          <div class="form-row">
+            <label for="setGlossary">自訂院內常用藥名／縮寫對照（選填）</label>
+            <textarea id="setGlossary" rows="2" placeholder="例如：利他能 = Ritalin (methylphenidate), 降血糖藥 = metformin, 胃藥 = Nexium"></textarea>
+          </div>
+          <div class="form-row">
+            <label for="setCustomInstructions">額外病歷風格指令（選填）</label>
+            <textarea id="setCustomInstructions" rows="2" placeholder="例如：Use concise bullet points; always include return precautions in Plan."></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="recheckHealthBtn" class="btn">🔄 重新偵測本機服務</button>
+        <button id="saveSettingsBtn" class="btn btn-primary">💾 儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Drawer -->
+  <div id="historyDrawer" class="drawer-backdrop">
+    <div class="drawer">
+      <div class="modal-header">
+        <h2>📋 本機看診紀錄</h2>
+        <div style="display:flex; gap:6px;">
+          <button id="clearHistoryBtn" class="btn btn-sm btn-danger">🗑️ 全部清除</button>
+          <button id="closeHistoryBtn" class="btn btn-ghost btn-sm">✕</button>
+        </div>
+      </div>
+      <div id="historyList" class="history-list"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
